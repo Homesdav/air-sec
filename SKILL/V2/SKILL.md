@@ -1,5 +1,5 @@
 ---
-name: air-sec-guard
+name: air-sec
 description: >
   Full-spectrum web/network offensive security skill. Auto-recon, subdomain mining, tech
   fingerprinting, CVE matching, and exploitation across SQLi, XSS, CSRF, SSRF, IDOR, XXE,
@@ -16,6 +16,9 @@ owasp: [A01, A02, A03, A04, A05, A06, A07, A08, A09, A10]
 cwe: [CWE-89, CWE-79, CWE-352, CWE-918, CWE-639, CWE-611, CWE-1336, CWE-98, CWE-78, CWE-287, CWE-362]
 tools: [subfinder, amass, httpx, nuclei, nmap, ffuf, gobuster, sqlmap, dalfox, ghauri, burp, katana, gau, waybackurls, arjun, nikto, wpscan, masscan, dnsx, naabu, interactsh, curl]
 schema_version: 1
+output: air-sec-output/<YYYYMMDD-HHMMSS>-<target>/
+output_files: [findings-table.md, findings-table.csv, report.md, session.log, findings/, evidence/, recon/]
+output_enforce: mandatory
 ---
 
 # air-sec — Autonomous Offensive Security Toolkit
@@ -259,4 +262,155 @@ For CVEs, run the public PoC (adapted to target), verify, document version + PoC
 
 ## Phase 4 — Report
 
-Output format for each finding:
+Every engagement MUST produce the following directory and files on disk. Do not just
+print findings to chat — create the folder and write the files.
+
+### Directory layout
+
+```text
+air-sec-output/
+└── <YYYYMMDD-HHMMSS>-<target-slug>/
+    ├── findings/
+    │   ├── 01-critical-sqli-api-user.md
+    │   ├── 02-high-xss-search.md
+    │   └── 03-medium-idor-invoice.md
+    ├── evidence/
+    │   ├── 01-critical-sqli-api-user/
+    │   │   ├── request.txt
+    │   │   ├── response.txt
+    │   │   └── curl.sh
+    │   └── ...
+    ├── recon/
+    │   ├── assets.txt
+    │   ├── live.txt
+    │   ├── urls.txt
+    │   ├── params.txt
+    │   └── tech.json
+    ├── findings-table.md
+    ├── findings-table.csv
+    ├── report.md
+    └── session.log
+```
+
+Rules:
+- `<target-slug>` = primary domain, lowercase, dots to dashes (e.g. `example-com`).
+- `<YYYYMMDD-HHMMSS>` = engagement start time, UTC.
+- `findings/` — one `.md` per finding, numbered by severity order (critical first).
+- `evidence/` — raw request, raw response, and a clean reproducible `curl.sh` per finding.
+- `recon/` — the Phase 1 outputs, always written even if empty.
+- `session.log` — every tool invocation, exit code, timestamp.
+
+### Mandatory findings table
+
+`findings-table.md` is required. Format:
+
+```markdown
+# Findings — <target> — <timestamp>
+
+| # | Severity | Class | Title | Endpoint | CWE | OWASP | Impact (one line) |
+|---|---|---|---|---|---|---|---|
+| 1 | Critical | SQLi | SQLi in id param | GET /api/user?id=1 | CWE-89 | A03:2021 | Full DB read incl. credentials |
+| 2 | High | XSS | Reflected XSS in q | GET /search?q= | CWE-79 | A03:2021 | Session theft via crafted link |
+| 3 | Medium | IDOR | Invoice IDOR | GET /api/invoice/1042 | CWE-639 | A01:2021 | Cross-account invoice read |
+```
+
+Sort by severity (Critical → Info). `#` is 1-indexed in that order and matches the file
+numbering in `findings/`.
+
+`findings-table.csv` mirrors the same rows, plain CSV, header row included:
+
+```csv
+#,severity,class,title,endpoint,cwe,owasp,impact
+1,Critical,SQLi,SQLi in id param,GET /api/user?id=1,CWE-89,A03:2021,"Full DB read incl. credentials"
+```
+
+### Mandatory explanation
+
+After the table in `findings-table.md`, and in `report.md`, every finding gets a full
+explanation block. The table is the index; the explanation is the substance.
+
+```markdown
+## 1. Critical — SQLi in id param
+
+- **Endpoint:** `GET /api/user?id=1`
+- **Class:** SQL injection (error-based)
+- **CWE:** CWE-89
+- **OWASP:** A03:2021 — Injection
+- **What happened:** the `id` query param is concatenated raw into the SQL query.
+  A single quote breaks the query; UNION SELECT returns arbitrary data.
+- **Reproduction:** `curl -s "https://target.com/api/user?id=1' UNION SELECT NULL,version(),NULL-- -"`
+- **Evidence:** `evidence/01-critical-sqli-api-user/response.txt` — response contains
+  `8.0.32-0ubuntu0.22.04.2` from `version()`.
+- **Impact:** an attacker can read the entire database, including user credentials and
+  PII. Account takeover is trivial; full data breach possible.
+- **Fix:** use parameterized queries / prepared statements. Never concatenate user
+  input into SQL. Add input validation on top, not as the only defense.
+- **Files:** `findings/01-critical-sqli-api-user.md`,
+  `evidence/01-critical-sqli-api-user/`
+```
+
+Every finding in `findings/` repeats this same block, and the same block is appended to
+`report.md` under a severity heading. No finding exists without: a table row, an
+explanation block, a findings file, and an evidence folder.
+
+### `report.md` structure
+
+```markdown
+# Penetration Test Report — <target>
+
+**Engagement:** <start timestamp>
+**Scope:** <in-scope assets>
+**Mode:** passive | active | aggressive
+**Tester:** air-sec
+
+## Executive summary
+One paragraph: what was tested, overall posture, headline risk.
+
+## Findings summary
+<the same mandatory findings table>
+
+## Recon map
+<counts and paths to recon/ files — subdomains found, live hosts, endpoints, params>
+
+## Findings (full explanation)
+<every finding's explanation block, ordered by severity>
+
+## Verification checklist
+<the checklist from SKILL.md, marked done>
+```
+
+### Behavior rules
+
+1. **Always create the folder.** Even a clean engagement produces `air-sec-output/...`
+   with the recon files and a `report.md` stating no findings.
+2. **Write files as findings are confirmed.** Do not defer to the end — write the
+   finding file and evidence the moment a finding is confirmed, update the table.
+3. **Table first, explanation always.** Both are mandatory. A finding without an
+   explanation block is incomplete; a finding without a table row is invisible.
+4. **Never print-only.** If it's a finding, it's on disk. Chat output can summarize,
+   but the disk is the deliverable.
+5. **CSV mirrors the MD.** Both `findings-table.md` and `findings-table.csv` are
+   written from the same data, same ordering, same row count.
+6. **Use the slash command:** `air-sec init <target>` creates the folder skeleton and
+   starts `session.log` before any tool runs.
+
+## Toolchain reference
+
+| Tool | Purpose | Install |
+|---|---|---|
+| subfinder | subdomain enumeration | `go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest` |
+| amass | subdomain + OAM | `go install -v github.com/owasp-amass/amass/v4/...@master` |
+| dnsx | DNS resolution | `go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest` |
+| naabu | port scan | `go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest` |
+| httpx | HTTP probe / tech detect | `go install github.com/projectdiscovery/httpx/cmd/httpx@latest` |
+| nuclei | CVE + vuln templates | `go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest` |
+| katana | web crawler | `go install github.com/projectdiscovery/katana/cmd/katana@latest` |
+| gau | historical URLs | `go install github.com/lc/gau/v2/cmd/gau@latest` |
+| ffuf | content fuzz | `go install github.com/ffuf/ffuf/v2@latest` |
+| sqlmap | SQLi | `pip install sqlmap` or git clone |
+| dalfox | XSS | `go install github.com/hahwul/dalfox/v2@latest` |
+| ghauri | SQLi | `pip install ghauri` |
+| arjun | param discovery | `pip install arjun` |
+| interactsh | OOB callbacks | part of ProjectDiscovery |
+| nmap | port / service scan | package manager |
+| dalfox, commix, xsstrike, subjack, corsy, XSRFProbe, smuggler, lfimap | class-specific | see their repos |
